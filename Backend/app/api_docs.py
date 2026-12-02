@@ -29,8 +29,8 @@ The API offers **four groups of calculations**, grouped in this documentation:
 
 ### Conventions
 * All calculation endpoints use `POST` with a JSON body; send `Content-Type: application/json`.
-* Inputs of the stream calculations: temperature `T` in **K**, pressure `P` in **Pa**, `components` as **CAS numbers only** (names are rejected), `zs` as **mole fractions** (not mole percent) in the same order. The fractions should add up to 1; a small difference is rescaled (`meta.zs_normalized` is then `true`). The Vent API takes opening and flow data instead (see its group description).
-* Units: heat capacity J/mol/K, molecular weight g/mol, density kg/m³, enthalpy and heat duty kJ/mol and kJ/kg, fractions are mole fractions. Every response contains a `units` object.
+* Inputs of the stream calculations: temperature `T` in **K**, pressure `P` in **Pa**, `components` as **CAS numbers only** (names are rejected), the composition in the same order as `components`, as **mole fractions** in `zs` with `"basis": "mole"`, or as **mass fractions** in `ws` with `"basis": "mass"` (give one array, not both; fractions, not percent). `basis` is optional and is taken from the array if left out, but you should send it so the request says which basis it uses; it must match the array. The fractions should add up to 1; a small difference is rescaled (`meta.zs_normalized` is then `true`). `meta.basis` echoes the basis used. Mass fractions are converted to mole fractions with the molecular weights, so every result has the same units whichever basis you use. The Vent API takes opening and flow data instead (see its group description).
+* Units: heat capacity J/mol/K, molecular weight g/mol, density kg/m³, enthalpy and heat duty kJ/mol and kJ/kg, phase fractions in the results are mole fractions (also when the input was given as mass fractions). Every response contains a `units` object.
 * A phase that does not exist at the given conditions is returned as `null`. It is never `0`, and it is not an error.
 * Values are returned at full precision; round them in your client.
 
@@ -132,14 +132,14 @@ unit, same length); `degree` (1 to 10); optionally `estimate_at` (openings in % 
 """.strip()
 
 COMMON_INPUT = """
-**Request.** `T` (K, above 0), `P` (Pa, above 0), `components` (CAS numbers only, no duplicates) and `zs`
-(mole fractions, not mole percent, same length and order as `components`). See *Conventions* at the top of this page.
+**Request.** `T` (K, above 0), `P` (Pa, above 0), `components` (CAS numbers only, no duplicates) and the composition: `basis` (`mole` or `mass`) and the array that goes with it, `zs`
+(mole fractions, not mole percent) or `ws` (mass fractions, not mass percent), same length and order as `components`. See *Conventions* at the top of this page.
 """.strip()
 
 ENTHALPY_INPUT = """
 **Request.** `T_in` and `P_in` (inlet temperature in K and pressure in Pa), `T_out` and `P_out` (outlet temperature and
-pressure), all above 0; `components` (CAS numbers only, no duplicates) and `zs` (mole fractions, not mole percent,
-same length and order as `components`; they should add up to 1). See *Conventions* at the top of this page.
+pressure), all above 0; `components` (CAS numbers only, no duplicates) and the composition: `basis` (`mole` or `mass`) and the array that goes with it, `zs` (mole fractions, not mole percent) or `ws`
+(mass fractions, not mass percent), same length and order as `components`; they should add up to 1. See *Conventions* at the top of this page.
 """.strip()
 
 LEAD_STREAM_REQUEST = {
@@ -318,7 +318,7 @@ the rest of the table is returned and `n_failed` counts them. If every temperatu
 **Limits.** `T_end` must not be below `T_start`; at most 1000 temperatures per request (use a larger `interval` otherwise).
 
 **Request.** `P` (Pa, above 0), `T_start`, `T_end` and `interval` (K, above 0), `components` (CAS numbers only, no duplicates)
-and `zs` (mole fractions, not mole percent, same length and order as `components`). See *Conventions* at the top of this page.
+and the composition: `basis` (`mole` or `mass`) and the array that goes with it, `zs` (mole fractions, not mole percent) or `ws` (mass fractions, not mass percent), same length and order as `components`. See *Conventions* at the top of this page.
 
 """,
         {"P": 101325, "components": ["74-82-8", "74-84-0"], "zs": [0.5, 0.5], "T_start": 300, "T_end": 330, "interval": 10},
@@ -357,7 +357,7 @@ coefficients, `standard_error_y` and every estimated flow in the response are in
     ),
 }
 
-EXAMPLE_META = {"request_id": "a1b2c3d4e5f6", "elapsed_ms": 14.2, "zs_normalized": False}
+EXAMPLE_META = {"request_id": "a1b2c3d4e5f6", "elapsed_ms": 14.2, "zs_normalized": False, "basis": "mole"}
 EXAMPLE_META_BASIC = {"request_id": "a1b2c3d4e5f6", "elapsed_ms": 3.1}
 
 ERROR_EXAMPLES = {

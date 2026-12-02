@@ -1,7 +1,7 @@
 """Request and response models (the public contract of the API)."""
 import math
 import re
-from typing import Any, Dict, Generic, List, Optional, TypeVar
+from typing import Any, Dict, Generic, List, Literal, Optional, TypeVar
 
 import numpy as np
 from pydantic import BaseModel, Field, field_validator, model_validator
@@ -48,7 +48,22 @@ class Composition(BaseModel):
         min_length=1,
         max_length=settings.max_components or None,
         description="Mole fractions (not mole percent): moles of each component divided by the total moles, "
-                    "same order as components. They should add up to 1; small differences are rescaled.",
+                    "same order as components. They should add up to 1; small differences are rescaled. "
+                    "Give either zs (mole basis) or ws (mass basis), not both.",
+    )
+    basis: Optional[Literal["mole", "mass"]] = Field(
+        None,
+        description="Basis of the composition: 'mole' (the fractions are in zs) or 'mass' (the fractions are in ws). "
+                    "Optional: if left out, it is taken from the array you send. If given, it must match that array.",
+    )
+    ws: Optional[List[float]] = Field(
+        None,
+        min_length=1,
+        max_length=settings.max_components or None,
+        description="Mass fractions (not mass percent): mass of each component divided by the total mass, "
+                    "same order as components. Use instead of zs when your composition is on a mass basis. "
+                    "They should add up to 1; small differences are rescaled. They are converted to mole fractions "
+                    "with the molecular weights of the components; the results have the same units as with zs.",
     )
 
     @field_validator("components")
@@ -65,26 +80,54 @@ class Composition(BaseModel):
             raise ValueError("duplicate components are not allowed")
         return v
 
+    @field_validator("basis", mode="before")
+    @classmethod
+    def _clean_basis(cls, v):
+        return v.strip().lower() if isinstance(v, str) else v
+
     @model_validator(mode="after")
     def _check_composition(self):
-        if len(self.components) != len(self.zs):
+        if self.ws is not None and "zs" in self.model_fields_set:
+            raise ValueError("give the composition either as mole fractions (zs) or as mass fractions (ws), not both")
+        if self.basis == "mass" and self.ws is None:
+            raise ValueError("basis is 'mass': send the mass fractions in ws"
+                             + (" (zs holds mole fractions)" if "zs" in self.model_fields_set else ""))
+        if self.basis == "mole" and self.ws is not None:
+            raise ValueError("basis is 'mole' but the fractions were sent in ws (mass fractions): send mole fractions in zs, or set basis to 'mass'")
+        name, label = ("ws", "mass fractions") if self.ws is not None else ("zs", "mole fractions")
+        values = self.fractions()
+        if len(self.components) != len(values):
             raise ValueError(
-                f"components ({len(self.components)}) and zs ({len(self.zs)}) must have the same length"
+                f"components ({len(self.components)}) and {name} ({len(values)}) must have the same length"
             )
-        if any(not math.isfinite(z) for z in self.zs):
-            raise ValueError("mole fractions must be finite numbers")
-        if any(z < 0 for z in self.zs):
-            raise ValueError("mole fractions cannot be negative")
-        if sum(self.zs) <= 0:
-            raise ValueError("sum of mole fractions must be greater than zero")
+        if any(not math.isfinite(z) for z in values):
+            raise ValueError(f"{label} must be finite numbers")
+        if any(z < 0 for z in values):
+            raise ValueError(f"{label} cannot be negative")
+        if sum(values) <= 0:
+            raise ValueError(f"sum of {label} must be greater than zero")
         return self
 
+    @property
+    def composition_basis(self) -> str:
+        """The basis in use: 'mass' when the fractions are in ws, otherwise 'mole' (always consistent with `basis` when that is given)."""
+        return "mass" if self.ws is not None else "mole"
+
+    def fractions(self) -> List[float]:
+        """The fractions as supplied: ws on a mass basis, zs on a mole basis."""
+        return self.ws if self.ws is not None else self.zs
+
     def normalized_zs(self) -> np.ndarray:
-        zs = np.array(self.zs, dtype=float)
-        return zs / zs.sum()
+        """Mole fractions that add up to 1, whatever basis was supplied (mass fractions are converted with the molecular weights)."""
+        values = np.array(self.fractions(), dtype=float)
+        if self.ws is not None:
+            from .thermo_service import identify  # local import: thermo_service imports this module
+            mws = np.array([identify(c).mw for c in self.components], dtype=float)
+            values = values / mws  # moles of each component per unit of mass
+        return values / values.sum()
 
     def was_normalized(self) -> bool:
-        return not math.isclose(sum(self.zs), 1.0, rel_tol=0, abs_tol=1e-9)
+        return not math.isclose(sum(self.fractions()), 1.0, rel_tol=0, abs_tol=1e-9)
 
 
 class CPCalcInput(Composition):
@@ -336,7 +379,8 @@ class ApiResponseBasic(BaseModel, Generic[T_]):
 class Meta(BaseModel):
     request_id: str
     elapsed_ms: float
-    zs_normalized: bool = Field(description="true if the supplied zs did not sum to 1 and were rescaled")
+    zs_normalized: bool = Field(description="true if the supplied fractions (zs or ws) did not sum to 1 and were rescaled")
+    basis: str = Field(description="'mole' when the composition was given as mole fractions (zs), 'mass' when given as mass fractions (ws)")
 
 
 class ApiResponse(BaseModel, Generic[T_]):

@@ -58,6 +58,7 @@ async def _execute(request: Request, fn: Callable, req, units: dict) -> dict:
     }
     if hasattr(req, "was_normalized"):  # endpoints with a composition also report whether zs were rescaled
         meta["zs_normalized"] = req.was_normalized()
+        meta["basis"] = req.composition_basis
     return {
         "data": data,
         "units": units,

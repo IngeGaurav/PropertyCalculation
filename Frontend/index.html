@@ -103,6 +103,9 @@
   .badge.ok { background: var(--ok-bg); color: var(--ok); }
   .badge.err { background: var(--err-bg); color: var(--err); }
   .meta { font-size: 12px; color: var(--muted); margin-left: 8px; }
+  .basisrow { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin: 6px 0 10px; }
+  .basisrow label { margin: 0; font-size: 13px; }
+  select.basis { padding: 7px 10px; border: 1px solid var(--border); border-radius: 6px; background: var(--panel); color: var(--text); font: inherit; }
   .scrolltable { max-height: 520px; overflow: auto; border: 1px solid var(--border); border-radius: 6px; margin: 10px 0; }
   .scrolltable table.out { margin: 0; }
   .scrolltable thead th { position: sticky; top: 0; background: var(--panel); box-shadow: 0 1px 0 var(--border); }
@@ -328,6 +331,13 @@ function buildSection(ep, index) {
   });
   sec.append(fieldRow);
 
+  // Basis of the composition: mole fractions are sent as `zs`, mass fractions as `ws`.
+  const basisSel = el("select", { class: "basis" },
+    el("option", { value: "mole" }, "mole (fractions in zs)"), el("option", { value: "mass" }, "mass (fractions in ws)"));
+  const basisNote = el("span", { class: "bulkmsg" });
+  sec.append(el("div", { class: "basisrow" }, el("label", {}, "Basis"), basisSel, basisNote));
+  const basisWord = () => basisSel.value === "mass" ? "mass" : "mole";
+
   const tbody = el("tbody");
   const sumLine = el("p", { class: "sum" });
   const addRow = (name = "", z = "") => {
@@ -359,10 +369,11 @@ function buildSection(ep, index) {
   function updateSum() {
     const total = readComps().reduce((s, c) => s + (parseFloat(c.z) || 0), 0);
     const off = Math.abs(total - 1) > 1e-9;
-    sumLine.textContent = `Sum of mole fractions: ${Number(total.toPrecision(10))}` +
+    sumLine.textContent = `Sum of ${basisWord()} fractions: ${Number(total.toPrecision(10))}` +
       (off ? " (they should add up to 1; the API rescales small differences)" : "");
   }
   const loadExample = (e = ep.ex) => {
+    basisSel.value = "mole"; basisNote.textContent = ""; applyBasisLabels();
     tbody.replaceChildren();
     e.comps.forEach(([n, z]) => addRow(n, z));
     const vals = e.vals || { T: e.T, P: e.P };
@@ -371,8 +382,26 @@ function buildSection(ep, index) {
     updateSum();
   };
 
+  const fracHead = el("th", {}, "Mole fraction");
+  const zsLabel = el("label", { style: "margin-top:8px" }, "zs (mole fractions, not percent)");
+  const bulkHint = el("div", { class: "hint" });
+  const zsTa = el("textarea", { spellcheck: "false" });
+  function applyBasisLabels() {
+    const mass = basisSel.value === "mass";
+    fracHead.textContent = mass ? "Mass fraction" : "Mole fraction";
+    zsLabel.textContent = mass ? "ws (mass fractions, not percent)" : "zs (mole fractions, not percent)";
+    zsTa.placeholder = (mass ? "[0.2, 0.3, 0.5]" : "[0.5, 0.3, 0.2]") + "   (scientific notation like 6.03E-04 is fine)";
+    bulkHint.textContent = "Paste a Python or JSON list, e.g. components = [\"7732-18-5\", \"74-82-8\"] and " + (mass ? "ws = [0.2, 0.8]. " : "zs = [0.5, 0.5]. ") +
+      "Components are CAS numbers only; the second list holds " + (mass ? "mass" : "mole") + " fractions (not percent). The name and brackets are optional; both lists must have the same length.";
+  }
+  basisSel.addEventListener("change", () => {
+    applyBasisLabels();
+    [...tbody.rows].forEach(r => { r.cells[2].firstChild.value = ""; });
+    updateSum();
+    basisNote.className = "bulkmsg ok";
+    basisNote.textContent = `Basis changed: enter the ${basisWord()} fractions for these components. Results keep the same units.`;
+  });
   const compsTa = el("textarea", { spellcheck: "false", placeholder: '["7732-18-5", "74-82-8", "74-84-0"]' });
-  const zsTa = el("textarea", { spellcheck: "false", placeholder: "[0.5, 0.3, 0.2]   (scientific notation like 6.03E-04 is fine)" });
   const bulkMsg = el("span", { class: "bulkmsg" });
   const applyBulk = () => {
     const names = parseList(compsTa.value), zsRaw = parseList(zsTa.value);
@@ -380,8 +409,8 @@ function buildSection(ep, index) {
     const bad = zsRaw.findIndex((_, i) => !Number.isFinite(zsNum[i]));
     const fail = m => { bulkMsg.className = "bulkmsg err"; bulkMsg.textContent = m; };
     if (!names.length) return fail("Paste the components array first.");
-    if (bad !== -1) return fail(`Mole fraction #${bad + 1} ("${zsRaw[bad]}") is not a number.`);
-    if (names.length !== zsNum.length) return fail(`Counts differ: ${names.length} components but ${zsNum.length} mole fractions.`);
+    if (bad !== -1) return fail(`${basisWord() === "mass" ? "Mass" : "Mole"} fraction #${bad + 1} ("${zsRaw[bad]}") is not a number.`);
+    if (names.length !== zsNum.length) return fail(`Counts differ: ${names.length} components but ${zsNum.length} ${basisWord()} fractions.`);
     const badCas = names.map(n => [n, casProblem(n)]).filter(([, why]) => why);
     if (badCas.length) return fail("Components must be CAS numbers (names are not accepted). Not accepted: " + badCas.map(([n, why]) => `'${n}' (${why})`).join(", ") + ".");
     const dup = names.find((n, i) => names.indexOf(n) !== i);
@@ -389,19 +418,19 @@ function buildSection(ep, index) {
     tbody.replaceChildren();
     names.forEach((n, i) => addRow(n, zsRaw[i]));
     updateSum();
-    bulkMsg.className = "bulkmsg ok"; bulkMsg.textContent = `Loaded ${names.length} components into the table below.`;
+    bulkMsg.className = "bulkmsg ok"; bulkMsg.textContent = `Loaded ${names.length} components (${basisWord()} fractions) into the table below.`;
   };
   const bulk = el("details", { class: "bulk" },
-    el("summary", {}, "Paste arrays (components + mole fractions)"),
-    el("div", { class: "hint" }, "Paste a Python or JSON list, e.g. components = [\"7732-18-5\", \"74-82-8\"] and zs = [0.5, 0.5]. Components are CAS numbers only; zs are mole fractions (not percent). The name and brackets are optional; both lists must have the same length."),
+    el("summary", {}, "Paste arrays (components + fractions of the selected basis)"),
+    bulkHint,
     el("label", {}, "components (CAS numbers)"), compsTa,
-    el("label", { style: "margin-top:8px" }, "zs (mole fractions, not percent)"), zsTa,
+    zsLabel, zsTa,
     el("div", { class: "actions" }, el("button", { type: "button", class: "primary", onclick: applyBulk }, "Apply to table"), bulkMsg));
   sec.append(bulk);
 
   sec.append(
     el("div", { class: "tablewrap" }, el("table", { class: "comps" },
-      el("thead", {}, el("tr", {}, el("th", {}, "CAS number"), el("th", {}, "Name (hint only)"), el("th", {}, "Mole fraction"), el("th"))),
+      el("thead", {}, el("tr", {}, el("th", {}, "CAS number"), el("th", {}, "Name (hint only)"), fracHead, el("th"))),
       tbody)),
     sumLine);
 
@@ -416,7 +445,8 @@ function buildSection(ep, index) {
 
   runBtn.addEventListener("click", async () => {
     const comps = readComps();
-    const body = { components: comps.map(c => c.name), zs: comps.map(c => parseFloat(c.z)) };
+    const body = { basis: basisSel.value, components: comps.map(c => c.name) };
+    body[basisSel.value === "mass" ? "ws" : "zs"] = comps.map(c => parseFloat(c.z));
     fields.forEach(f => { body[f.key] = parseFloat(inputs[f.key].value); });
     const problem = validateCas() || clientCheck(body, ep);
     if (problem) return showError(result, { code: "client_check", message: problem }, body, null);
@@ -458,7 +488,10 @@ function clientCheck(b, ep) {
   if (extra) return extra;
   if (!b.components.length) return "Add at least one component.";
   if (b.components.some(n => !n)) return "Every component needs a CAS number.";
-  if (b.zs.some(z => Number.isNaN(z))) return "Every component needs a mole fraction.";
+  const fr = b.ws || b.zs, word = b.ws ? "mass" : "mole";
+  if (fr.some(z => Number.isNaN(z))) return `Every component needs a ${word} fraction.`;
+  if (fr.some(z => z < 0)) return `A ${word} fraction cannot be negative.`;
+  if (!(fr.reduce((a, z) => a + z, 0) > 0)) return `The ${word} fractions must add up to more than 0.`;
   return null;
 }
 
@@ -469,6 +502,13 @@ function requestBlock(body, extra) {
   if (extra) d.append(el("pre", {}, "RESPONSE (HTTP " + extra.status + ")\n" +
     (typeof extra.json === "string" ? extra.json : JSON.stringify(extra.json, null, 2))));
   return d;
+}
+
+// Notes shown under a result: the basis that was used and whether the fractions were rescaled.
+function compositionNotes(box, json, cls) {
+  const m = json.meta, word = m.basis === "mass" ? "mass" : "mole";
+  if (m.basis === "mass") box.append(el("div", { class: cls }, "Composition given as mass fractions (ws). They were converted to mole fractions with the molecular weights; results are in the same units as for mole fractions."));
+  if (m.zs_normalized) box.append(el("div", { class: cls }, `Your ${word} fractions did not sum to 1, so the API rescaled them.`));
 }
 
 function showSuccess(box, json, body, status, ms) {
@@ -484,7 +524,7 @@ function showSuccess(box, json, body, status, ms) {
   }
   table.append(tb);
   box.append(head, table);
-  if (json.meta.zs_normalized) box.append(el("div", { class: "meta" }, "Your mole fractions did not sum to 1, so the API rescaled them."));
+  compositionNotes(box, json, 'meta');
   box.append(requestBlock(body, { status, json }));
 }
 
@@ -525,7 +565,7 @@ function showEos(box, json, body, status, ms) {
   }
   table.append(tb);
   box.append(table, el("div", { class: "note" }, "— means the phase is not present (or the value is only defined for the mixture)."));
-  if (json.meta.zs_normalized) box.append(el("div", { class: "note" }, "Your mole fractions did not sum to 1, so the API rescaled them."));
+  compositionNotes(box, json, 'note');
   box.append(requestBlock(body, { status, json }));
 }
 
@@ -565,7 +605,7 @@ function showEnthalpy(box, json, body, status, ms) {
   box.append(table);
   box.append(el("div", { class: "note" }, `Components in the calculation: ${d.n_components_used} of ${body.components.length}.` +
     (d.ethylene_ethane_kij_override ? " The calibrated ethylene–ethane interaction parameter (0.015) was applied." : "")));
-  if (json.meta.zs_normalized) box.append(el("div", { class: "note" }, "Your mole fractions did not sum to 1, so the API rescaled them."));
+  compositionNotes(box, json, 'note');
   box.append(requestBlock(body, { status, json }));
 }
 
@@ -614,7 +654,7 @@ function showCpCurve(box, json, body, status, ms) {
   } }, "Copy table");
   box.append(el("div", { class: "actions" }, download, copy), el("div", { class: "scrolltable" }, table));
   box.append(el("div", { class: "note" }, "Cp is the heat capacity of the whole mixture. The phase situation and V show which phases exist at each temperature."));
-  if (json.meta.zs_normalized) box.append(el("div", { class: "note" }, "Your mole fractions did not sum to 1, so the API rescaled them."));
+  compositionNotes(box, json, 'note');
   box.append(requestBlock(body, { status, json }));
 }
 
